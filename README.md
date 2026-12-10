@@ -21,7 +21,7 @@ Full narrative and live captures: [docs/benchmarks/dual-5080-qwen4-35b-a3b.md](d
 | `ple-io` | `ram` | PLE table in system RAM |
 | `vision` | `dynamic` | |
 | `pool-workers` | 4 | best of the decode sweep (below) |
-| `ram-reserve-mib` | 6144 | engine reserve |
+| `ram-reserve-mib` | 8192 | 8 GiB OS floor — reserve for OS + desktop (raised from 6144, 2026-12-10) |
 | `checkpoint-pool-mib` | 4096 | |
 | `server` | `127.0.0.1:8080` | OpenAI/Anthropic-compatible |
 
