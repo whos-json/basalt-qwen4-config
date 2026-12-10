@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "engine": { "ram-reserve-mib": 6144 },
+  "engine": { "ram-reserve-mib": 8192 },
   "models": [{
     "model": "C:/Users/jus/Downloads/Qwen4-35B-A3B-Unbound-NVFP4.basalt",
     "gpu": "1,0",
