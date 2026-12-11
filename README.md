@@ -1,41 +1,49 @@
 # basalt-qwen4-config
 
 The tuned [Basalt](https://github.com/jesdga95/basalt) server config for
-**Qwen4-35B-A3B (Unbound v1.2 NVFP4 pack)** on a dual-RTX-5080 box. One file: `basalt_config.json`.
+**Qwen4-35B-A3B (Unbound v1.2 NVFP4 pack)** on a dual-RTX-5080 box, explained against the
+engine's stock v0.7.3 defaults. One file: `basalt_config.json`.
 
 ## Hardware
 
 2x RTX 5080 16 GB (peer-paired, 250 W cap each, Gen4 x8 per card), Ryzen 9 7950X,
-64 GB DDR5, Windows 11. The full benchmark narrative, helper scripts (start/stop/restart,
+64 GB DDR5, Windows 11. The benchmark narrative, helper scripts (start/stop/restart,
 watchdog) and the MoE research notes live in the Basalt checkout:
 `docs/benchmarks/dual-5080-qwen4-35b-a3b.md` there.
 
-## The config
+## Stock 0.7.3 vs this config
 
-| knob | value | why |
-|---|---|---|
-| `model` | `Qwen4-35B-A3B-Unbound-NVFP4.basalt` | Unbound v1.2 pack; all 10,240 experts stay resident across the two cards |
-| `gpu` / `gpu-mode` | `"0,1"` / `peer` | both cards, peer transport; GPU 0 is the main card |
-| `peer-reserve-mib` | 1500 | headroom on the peer card beside its experts and prompt buffers (both cards drive displays) |
-| `kv` | `int8` | halves KV vs fp16 at no quality cost; nvfp4 measured a wash here (below) |
-| `max-context` | 196608 | served ceiling |
-| `max-running` | 4 | batch slots |
-| `drafter` | `mtp` | A/B winner over DFlash 2 on this rig (below); drafting never changes output |
-| `mtp-window` | 0 | the drafter attends to every cell |
-| `ple-io` | `ram` | PLE table locked in system RAM |
-| `vision` | `dynamic` | image encoder borrows cache slots, holds no VRAM between images |
-| `pool-workers` | 8 | CPU expert-pool workers |
-| `prefill` | 8192 | prompt chunk size |
-| `adapt-every` / `adapt-swaps` / `adapt-decay` | 64 / 256 / 0.7 | adaptive tier cadence (basalt-probe candidates) |
-| `presence-penalty` / `repetition-penalty` / `penalty-last-n` | 0.3 / 1.05 / 128 | sampling defaults |
-| `grammar` | false | |
-| `ram-reserve-mib` | 8192 | 8 GiB OS floor |
-| `checkpoint-pool-mib` | 4096 | page-locked conversation checkpoints |
-| `server` | `127.0.0.1:8080` | OpenAI/Anthropic-compatible |
+A bare `bin/basalt serve PACK` on 0.7.3 runs one card (GPU 0; a start warning names the
+rest), fp16 KV, an 8K context, one slot, DFlash 2 drafting, PLE rows read from the SSD,
+vision off, and the adaptive tier rounding every window with 96 swaps at 0.85 decay.
+Every deviation below is measured or forced by this machine; the evidence column says which.
 
-## What the A/Bs measured (this rig, ABBA order, seed 1, 2 reps each)
+| knob | stock 0.7.3 | this config | why / evidence |
+|---|---|---|---|
+| `gpu`, `gpu-mode` | GPU 0 alone | `"0,1"`, `peer` | the second card holds and computes experts; all 10,240 stay resident instead of spilling to a RAM tier |
+| `kv` | `fp16` | `int8` | halves KV VRAM at no quality cost (the docs' recommendation for this model); community rigs also measure int8 faster than fp16 |
+| `max-context` | 8192 | 196608 | real chats here run ~130K-token prompts; an 8K ceiling is unusable |
+| `max-running` | 1 | 4 | concurrent slots for agent traffic |
+| `drafter` | `dflash2` (default beside a peer too) | `mtp` | A/B below: +6.0% conv, +14.1% prose, struct within noise |
+| `spec` | 8 | 8 | kept; the 12-10 sweep had spec 8 at or above 6 and 4 on chat/prose |
+| `mtp-window` | 32768 | 0 | the drafter attends to every cell; set together with the pack |
+| `ple-io` | `direct` (SSD reads) | `ram` | locks the PLE table in RAM for faster row reads; 64 GB makes the cost free |
+| `vision` | off | `dynamic` | images; the encoder borrows cache slots and holds no VRAM between images |
+| `pool-workers` | auto (15 on this CPU) | 8 | the 12-10 sweep: 16 workers contended (prose 159 vs 200 tok/s); 8 for the dual-card live config |
+| `peer-reserve-mib` | 600 | 1500 | both cards drive displays; the peer needs headroom beside its experts and prompt buffers |
+| `ram-reserve-mib` | 2048 | 8192 | an 8 GiB floor for OS + desktop beside the resident expert tier |
+| `checkpoint-pool-mib` | 4096 | 4096 | kept at the default |
+| `adapt-every` / `adapt-swaps` / `adapt-decay` | 1 / 96 / 0.85 | 64 / 256 / 0.7 | basalt-probe candidates; fewer, larger rounds cost less link traffic |
+| `prefill` | `auto` | 8192 | explicit prompt chunk size |
+| `expert-profile-save` | off | learned profile path | a continuing workload starts from its saved expert placement |
+| `presence-penalty` / `repetition-penalty` / `penalty-last-n` | model defaults (none) | 0.3 / 1.05 / 128 | chat-quality sampling choices, not speed knobs |
+| `grammar` | on | false in the file | the server still launches the engine with grammar on, so behaviour is unchanged either way |
 
-Drafter, 2026-12-11, live engine args — MTP wins chat and prose; struct within run noise:
+## A/B evidence (this rig, ABBA order, seed 1, 2 reps each)
+
+Both rounds ran at the 250 W power cap above with expert placement pinned identical
+across arms. Drafter, 2026-12-11, live engine args — MTP wins chat and prose; struct sits
+inside run-to-run noise:
 
 | test | dflash2 tok/s | mtp tok/s | delta |
 |---|---:|---:|---:|
@@ -43,15 +51,14 @@ Drafter, 2026-12-11, live engine args — MTP wins chat and prose; struct within
 | struct | 471.4 | 461.5 | -2.1% |
 | prose | 183.4 | 209.3 | +14.1% |
 
-KV format, 2026-12-11, mtp drafter — nvfp4 a wash; int8 kept (no KLD cost, memory not binding):
+KV format, 2026-12-11, mtp drafter — nvfp4 a wash; int8 kept (no KLD cost, and its memory
+saving does not bind while every expert is resident):
 
 | test | int8 tok/s | nvfp4 tok/s | delta |
 |---|---:|---:|---:|
 | conv | 241.6 | 243.0 | +0.6% |
 | struct | 447.3 | 463.3 | +3.6% |
 | prose | 201.8 | 204.3 | +1.2% |
-
-Both runs at the 250 W power cap stated above; expert placement identical across arms.
 
 ## Usage
 
